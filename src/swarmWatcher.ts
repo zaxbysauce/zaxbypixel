@@ -23,7 +23,7 @@ import {
 } from './constants.js';
 import { buildSwarmToolStatus, parseSwarmEventLine } from './swarmEventParser.js';
 import { cancelPermissionTimer, cancelWaitingTimer, startPermissionTimer } from './timerManager.js';
-import { formatToolStatus,PERMISSION_EXEMPT_TOOLS } from './transcriptParser.js';
+import { PERMISSION_EXEMPT_TOOLS } from './transcriptParser.js';
 import type { AgentState } from './types.js';
 
 type SwarmRoleName = (typeof SWARM_ROLES)[number];
@@ -207,7 +207,7 @@ export class SwarmWatcher {
         this.webview?.postMessage({ type: 'agentStatus', id: agentId, status: 'active' });
         this.webview?.postMessage({ type: 'agentToolStart', id: agentId, toolId: callId, status });
 
-        if (event.tool && !PERMISSION_EXEMPT_TOOLS.has(formatToolStatus(event.tool, {}))) {
+        if (event.tool && !PERMISSION_EXEMPT_TOOLS.has(event.tool)) {
           startPermissionTimer(
             agentId,
             this.agents,
