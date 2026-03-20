@@ -17,7 +17,7 @@ export function startFileWatching(
   permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
   webview: vscode.Webview | undefined,
 ): void {
-  // Primary: fs.watch (unreliable on macOS — may miss events)
+  // Primary: fs.watch (unreliable on macOS and Windows — may miss events)
   try {
     const watcher = fs.watch(filePath, () => {
       readNewLines(agentId, agents, waitingTimers, permissionTimers, webview);
@@ -72,7 +72,7 @@ export function readNewLines(
     agent.fileOffset = stat.size;
 
     const text = agent.lineBuffer + buf.toString('utf-8');
-    const lines = text.split('\n');
+    const lines = text.split(/\r?\n/);
     agent.lineBuffer = lines.pop() || '';
 
     const hasLines = lines.some((l) => l.trim());

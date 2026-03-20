@@ -147,6 +147,7 @@ function App() {
     layoutWasReset,
     loadedAssets,
     workspaceFolders,
+    opencodeMode,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
 
   // Show migration notice once layout reset is detected
@@ -287,6 +288,7 @@ function App() {
         alwaysShowOverlay={alwaysShowOverlay}
         onToggleAlwaysShowOverlay={handleToggleAlwaysShowOverlay}
         workspaceFolders={workspaceFolders}
+        opencodeMode={opencodeMode}
       />
 
       {editor.isEditMode && editor.isDirty && (

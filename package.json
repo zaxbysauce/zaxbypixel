@@ -46,6 +46,27 @@
           "name": "Pixel Agents"
         }
       ]
+    },
+    "configuration": {
+      "title": "Pixel Agents",
+      "properties": {
+        "pixelAgents.aiTool": {
+          "type": "string",
+          "enum": ["claude", "opencode"],
+          "default": "claude",
+          "description": "Which AI coding tool to monitor. 'claude' uses the Claude Code CLI; 'opencode' connects to a running OpenCode GUI on localhost."
+        },
+        "pixelAgents.claudeCommand": {
+          "type": "string",
+          "default": "claude",
+          "description": "Claude Code CLI binary name or full path (only used when aiTool is 'claude')."
+        },
+        "pixelAgents.opencodePort": {
+          "type": "number",
+          "default": 4096,
+          "description": "Port that the OpenCode local server listens on (only used when aiTool is 'opencode')."
+        }
+      }
     }
   },
   "scripts": {

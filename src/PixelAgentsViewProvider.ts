@@ -31,6 +31,8 @@ import {
 import { ensureProjectScan } from './fileWatcher.js';
 import type { LayoutWatcher } from './layoutPersistence.js';
 import { readLayoutFromFile, watchLayoutFile, writeLayoutToFile } from './layoutPersistence.js';
+import { createOpenCodeMonitor,type OpenCodeMonitor } from './openCodeMonitor.js';
+import { createSwarmWatcher,type SwarmWatcher } from './swarmWatcher.js';
 import type { AgentState } from './types.js';
 
 export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
@@ -56,6 +58,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
   // Cross-window layout sync
   layoutWatcher: LayoutWatcher | null = null;
+
+  // OpenCode integration
+  openCodeMonitor: OpenCodeMonitor | null = null;
+  swarmWatcher: SwarmWatcher | null = null;
 
   constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -96,12 +102,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         );
       } else if (message.type === 'focusAgent') {
         const agent = this.agents.get(message.id);
-        if (agent) {
+        if (agent?.terminalRef) {
           agent.terminalRef.show();
         }
       } else if (message.type === 'closeAgent') {
         const agent = this.agents.get(message.id);
-        if (agent) {
+        if (agent?.terminalRef) {
           agent.terminalRef.dispose();
         }
       } else if (message.type === 'saveAgentSeats') {
@@ -114,25 +120,37 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       } else if (message.type === 'setSoundEnabled') {
         this.context.globalState.update(GLOBAL_KEY_SOUND_ENABLED, message.enabled);
       } else if (message.type === 'webviewReady') {
-        restoreAgents(
-          this.context,
-          this.nextAgentId,
-          this.nextTerminalIndex,
-          this.agents,
-          this.knownJsonlFiles,
-          this.fileWatchers,
-          this.pollingTimers,
-          this.waitingTimers,
-          this.permissionTimers,
-          this.jsonlPollTimers,
-          this.projectScanTimer,
-          this.activeAgentId,
-          this.webview,
-          this.persistAgents,
-        );
-        // Send persisted settings to webview
+        const aiTool = vscode.workspace
+          .getConfiguration('pixelAgents')
+          .get<string>('aiTool', 'claude');
+        const isOpenCodeMode = aiTool === 'opencode';
+
+        if (!isOpenCodeMode) {
+          restoreAgents(
+            this.context,
+            this.nextAgentId,
+            this.nextTerminalIndex,
+            this.agents,
+            this.knownJsonlFiles,
+            this.fileWatchers,
+            this.pollingTimers,
+            this.waitingTimers,
+            this.permissionTimers,
+            this.jsonlPollTimers,
+            this.projectScanTimer,
+            this.activeAgentId,
+            this.webview,
+            this.persistAgents,
+          );
+        }
+
+        // Send persisted settings to webview (includes opencodeMode flag)
         const soundEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
-        this.webview?.postMessage({ type: 'settingsLoaded', soundEnabled });
+        this.webview?.postMessage({
+          type: 'settingsLoaded',
+          soundEnabled,
+          opencodeMode: isOpenCodeMode,
+        });
 
         // Send workspace folders to webview (only when multi-root)
         const wsFolders = vscode.workspace.workspaceFolders;
@@ -143,12 +161,71 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           });
         }
 
-        // Ensure project scan runs even with no restored agents (to adopt external terminals)
-        const projectDir = getProjectDirPath();
+        // Start the correct backend based on aiTool setting
+        const projectDir = isOpenCodeMode ? null : getProjectDirPath();
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         console.log('[Extension] workspaceRoot:', workspaceRoot);
-        console.log('[Extension] projectDir:', projectDir);
-        if (projectDir) {
+        console.log('[Extension] projectDir:', projectDir, 'aiTool:', aiTool);
+
+        if (isOpenCodeMode) {
+          // OpenCode mode: connect to the running OpenCode GUI server
+          if (!this.openCodeMonitor) {
+            this.openCodeMonitor = createOpenCodeMonitor(
+              this.agents,
+              this.nextAgentId,
+              this.waitingTimers,
+              this.permissionTimers,
+              this.webview,
+            );
+            this.openCodeMonitor.start();
+          } else {
+            // Webview reloaded — re-send current agent state
+            this.openCodeMonitor.resendCurrentState();
+            sendExistingAgents(this.agents, this.context, this.webview);
+          }
+
+          // Swarm watcher (watches .swarm/events.jsonl in workspace root)
+          if (!this.swarmWatcher) {
+            this.swarmWatcher = createSwarmWatcher(
+              this.agents,
+              this.waitingTimers,
+              this.permissionTimers,
+              this.webview,
+            );
+            this.swarmWatcher?.start();
+          }
+
+          // Load assets and layout (same as Claude mode)
+          (async () => {
+            try {
+              const ep = this.extensionUri.fsPath;
+              const bundledAssetsDir = path.join(ep, 'dist', 'assets');
+              let assetsRoot: string | null = null;
+              if (fs.existsSync(bundledAssetsDir)) {
+                assetsRoot = path.join(ep, 'dist');
+              } else if (workspaceRoot) {
+                assetsRoot = workspaceRoot;
+              }
+              if (assetsRoot) {
+                this.defaultLayout = loadDefaultLayout(assetsRoot);
+                const cs = await loadCharacterSprites(assetsRoot);
+                if (cs && this.webview) sendCharacterSpritesToWebview(this.webview, cs);
+                const ft = await loadFloorTiles(assetsRoot);
+                if (ft && this.webview) sendFloorTilesToWebview(this.webview, ft);
+                const wt = await loadWallTiles(assetsRoot);
+                if (wt && this.webview) sendWallTilesToWebview(this.webview, wt);
+                const assets = await loadFurnitureAssets(assetsRoot);
+                if (assets && this.webview) sendAssetsToWebview(this.webview, assets);
+              }
+            } catch (err) {
+              console.error('[Extension] ❌ Error loading assets (OpenCode mode):', err);
+            }
+            if (this.webview) {
+              sendLayout(this.context, this.webview, this.defaultLayout);
+              this.startLayoutWatcher();
+            }
+          })();
+        } else if (projectDir) {
           ensureProjectScan(
             projectDir,
             this.knownJsonlFiles,
@@ -311,7 +388,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       this.activeAgentId.current = null;
       if (!terminal) return;
       for (const [id, agent] of this.agents) {
-        if (agent.terminalRef === terminal) {
+        if (agent.terminalRef && agent.terminalRef === terminal) {
           this.activeAgentId.current = id;
           webviewView.webview.postMessage({ type: 'agentSelected', id });
           break;
@@ -321,7 +398,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
     vscode.window.onDidCloseTerminal((closed) => {
       for (const [id, agent] of this.agents) {
-        if (agent.terminalRef === closed) {
+        if (agent.terminalRef && agent.terminalRef === closed) {
           if (this.activeAgentId.current === id) {
             this.activeAgentId.current = null;
           }
@@ -387,7 +464,17 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   dispose() {
     this.layoutWatcher?.dispose();
     this.layoutWatcher = null;
+    this.openCodeMonitor?.dispose();
+    this.openCodeMonitor = null;
+    this.swarmWatcher?.dispose();
+    this.swarmWatcher = null;
     for (const id of [...this.agents.keys()]) {
+      // Only removeAgent for Claude-mode agents (they have JSONL watchers)
+      const agent = this.agents.get(id);
+      if (agent?.aiTool === 'opencode' || agent?.swarmRole) {
+        this.agents.delete(id);
+        continue;
+      }
       removeAgent(
         id,
         this.agents,

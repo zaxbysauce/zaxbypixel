@@ -27,3 +27,29 @@ export const WORKSPACE_KEY_AGENTS = 'pixel-agents.agents';
 export const WORKSPACE_KEY_AGENT_SEATS = 'pixel-agents.agentSeats';
 export const WORKSPACE_KEY_LAYOUT = 'pixel-agents.layout';
 export const TERMINAL_NAME_PREFIX = 'Claude Code';
+
+// ── OpenCode Integration ─────────────────────────────────────
+export const OPENCODE_TERMINAL_NAME_PREFIX = 'OpenCode';
+/** Default port for the OpenCode local HTTP server */
+export const OPENCODE_DEFAULT_PORT = 4096;
+/** How often to poll the OpenCode server when it is not yet running (ms) */
+export const OPENCODE_CONNECT_RETRY_INTERVAL_MS = 3000;
+/** How often to poll /session for new sessions (ms) — used before SSE is ready */
+export const OPENCODE_SESSION_POLL_INTERVAL_MS = 2000;
+
+// ── opencode-swarm ───────────────────────────────────────────
+export const SWARM_ROLES = [
+  'Explorer',
+  'SME',
+  'Critic',
+  'Coder',
+  'Reviewer',
+  'TestEngineer',
+  'Designer',
+  'Docs',
+] as const;
+export type SwarmRole = (typeof SWARM_ROLES)[number];
+/** Negative IDs are reserved for swarm role sub-characters (starting at -100) */
+export const SWARM_AGENT_ID_BASE = -100;
+/** Path (relative to workspace root) where the swarm writes its event stream */
+export const SWARM_EVENTS_FILE = '.swarm/events.jsonl';
